@@ -1,0 +1,65 @@
+name: Brutal Assault Natural Stand Monitor (Hourly)
+
+on:
+  schedule:
+    # Runs every hour at :17 (off-peak minute to avoid GitHub Actions :00/:30 delays)
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      force_send:
+        description: "Send a status/test email immediately even if currently Sold out"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Test run without sending an actual email"
+        type: boolean
+        default: false
+      test_url:
+        description: "Optional override ticket URL for testing (leave empty for Natural Stand ID 1109)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  check-ticket-availability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore monitor state
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/daily_automations/brutal_assault_natural_stand_state.json
+          key: brutal-assault-natural-stand-state-${{ github.run_id }}
+          restore-keys: |
+            brutal-assault-natural-stand-state-
+
+      - name: Check Brutal Assault Natural Stand availability
+        env:
+          TARGET_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.test_url != '' && inputs.test_url || 'https://brutalassault.cz/en/tickets/detail/id/1109' }}
+          RECIPIENT_EMAIL: "thomas.steinkasserer@gmail.com"
+          TIMEZONE: "Europe/Vienna"
+          FORCE_SEND: ${{ github.event_name == 'workflow_dispatch' && inputs.force_send || false }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+        run: python3 scripts/brutal_assault_monitor.py
+
+      - name: Save updated monitor state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/daily_automations/brutal_assault_natural_stand_state.json
+          key: brutal-assault-natural-stand-state-${{ github.run_id }}
