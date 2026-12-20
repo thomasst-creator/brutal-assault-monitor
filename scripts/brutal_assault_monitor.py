@@ -42,14 +42,40 @@ def env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def now_clock(tz_name: str) -> dict[str, str]:
+def now_clock(tz_name: str) -> dict[str, Any]:
     tz = ZoneInfo(tz_name)
     dt = datetime.now(tz)
     return {
         "iso": dt.isoformat(timespec="seconds"),
         "human": dt.strftime("%Y-%m-%d %H:%M:%S %Z"),
         "date": dt.strftime("%Y-%m-%d"),
+        "hour": dt.hour,
+        "minute": dt.minute,
     }
+
+
+def should_run_now(
+    clock: dict[str, Any],
+    state: dict[str, Any],
+    min_hhmm: tuple[int, int],
+    max_hhmm: tuple[int, int],
+    force_run: bool,
+) -> tuple[bool, str]:
+    if force_run:
+        return True, "manual/forced run"
+
+    current = (int(clock["hour"]), int(clock["minute"]))
+    if current < min_hhmm or current > max_hhmm:
+        return (
+            False,
+            f"Outside Europe/Vienna window {min_hhmm[0]:02d}:{min_hhmm[1]:02d}-"
+            f"{max_hhmm[0]:02d}:{max_hhmm[1]:02d} (now {current[0]:02d}:{current[1]:02d})",
+        )
+
+    if state.get("last_checked_date") == clock["date"]:
+        return False, f"Already ran today ({clock['date']}) — skipping duplicate cron slot"
+
+    return True, "inside daily window"
 
 
 def load_json_state(path: Path) -> dict[str, Any]:
@@ -442,7 +468,7 @@ def build_email_content(
       </a>
     </p>
     <p style="font-size: 12px; color: #6b7280;">
-      Automated hourly check via GitHub Actions (thomasst-creator/brutal-assault-monitor).
+      Automated daily check (~17:00 Europe/Vienna) via GitHub Actions (thomasst-creator/brutal-assault-monitor).
     </p>
   </body>
 </html>
@@ -457,11 +483,23 @@ def main() -> int:
     state_path = Path(os.getenv("STATE_PATH", DEFAULT_STATE_PATH))
     force_send = env_bool("FORCE_SEND", False)
     dry_run = env_bool("DRY_RUN", False)
+    notify_when_sold_out = env_bool("NOTIFY_WHEN_SOLD_OUT", False)
 
     clock = now_clock(tz_name)
     state = load_json_state(state_path)
 
-    print(f"[info] Checking {target_url} at {clock['human']}")
+    allowed, reason = should_run_now(
+        clock=clock,
+        state=state,
+        min_hhmm=(17, 0),
+        max_hhmm=(18, 30),
+        force_run=force_send or dry_run,
+    )
+    if not allowed:
+        print(f"[info] Skipping run at {clock['human']}: {reason}")
+        return 0
+
+    print(f"[info] Checking {target_url} at {clock['human']} ({reason})")
     page_html = fetch_html(target_url)
     ticket = parse_ticket_status(page_html)
 
@@ -470,15 +508,17 @@ def main() -> int:
         f"Available: {ticket['available']} ({ticket['status_label']})"
     )
 
-    already_alerted = bool(state.get("alert_sent_for_current_restock", False))
+    already_alerted_today = state.get("last_alert_date") == clock["date"]
     should_notify = False
     is_test_email = False
 
-    if ticket["available"] and not already_alerted:
-        should_notify = True
-    elif force_send:
+    if force_send:
         should_notify = True
         is_test_email = not ticket["available"]
+    elif ticket["available"] and not already_alerted_today:
+        should_notify = True
+    elif notify_when_sold_out and not already_alerted_today:
+        should_notify = True
 
     new_state: dict[str, Any] = {
         **state,
@@ -489,10 +529,8 @@ def main() -> int:
         "last_status_label": ticket["status_label"],
         "last_checked_at": clock["iso"],
     }
-
-    if not ticket["available"]:
-        # Reset deduplication flag whenever tickets are sold out so a future restock triggers an alert
-        new_state["alert_sent_for_current_restock"] = False
+    if not dry_run:
+        new_state["last_checked_date"] = clock["date"]
 
     if should_notify:
         subject, html_body, text_body = build_email_content(
@@ -509,12 +547,12 @@ def main() -> int:
             dry_run=dry_run,
         )
         print(f"[info] Alert email handled via '{provider}' -> {recipient}")
-        if ticket["available"] and not dry_run:
-            new_state["alert_sent_for_current_restock"] = True
+        if not dry_run:
             new_state["last_alert_sent_at"] = clock["iso"]
+            new_state["last_alert_date"] = clock["date"]
     else:
-        if ticket["available"] and already_alerted:
-            print("[info] Tickets are still available, alert already sent for this restock — skipping duplicate email.")
+        if already_alerted_today:
+            print(f"[info] Already sent an email today ({clock['date']}) — skipping duplicate.")
         else:
             print("[info] Still sold out — no email sent.")
 

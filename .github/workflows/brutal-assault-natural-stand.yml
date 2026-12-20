@@ -1,9 +1,14 @@
-name: Brutal Assault Natural Stand Monitor (Hourly)
+name: Brutal Assault Natural Stand Monitor (Daily ~17:00 Vienna)
 
 on:
   schedule:
-    # Runs every hour at :17 (off-peak minute to avoid GitHub Actions :00/:30 delays)
-    - cron: "17 * * * *"
+    # DST-safe UTC slots targeting ~17:07 Europe/Vienna:
+    # - 15:07 UTC = 17:07 MESZ (Summer, UTC+2)
+    # - 16:07 UTC = 17:07 MEZ  (Winter, UTC+1) / 18:07 MESZ safety retry
+    # - 16:43 UTC = 17:43 MEZ  (Winter safety retry)
+    - cron: "7 15 * * *"
+    - cron: "7 16 * * *"
+    - cron: "43 16 * * *"
   workflow_dispatch:
     inputs:
       force_send:

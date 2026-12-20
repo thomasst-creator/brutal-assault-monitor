@@ -1,16 +1,17 @@
 # Brutal Assault 2027 Natural Stand Ticket Monitor
 
-Cloud-native GitHub Actions monitor that checks [`BA 2027 natural stand [e-ticket]`](https://brutalassault.cz/en/tickets/detail/id/1109) **every hour** (at `:17` past each hour, 24/7) and immediately emails `thomas.steinkasserer@gmail.com` as soon as tickets become available again.
+Cloud-native GitHub Actions monitor that checks [`BA 2027 natural stand [e-ticket]`](https://brutalassault.cz/en/tickets/detail/id/1109) **once per day around 17:00 (`Europe/Vienna`, DST-safe)** and notifies you as soon as tickets become available again (at most 1 alert per day).
 
 ## How It Works
 
+- Runs on DST-safe UTC cron slots (`7 15 * * *`, `7 16 * * *`, `43 16 * * *`) guarded by a `17:00–18:30 Europe/Vienna` window and once-per-day state deduplication via `actions/cache`.
 - Inspects the `<div class="product_availability">` element on `https://brutalassault.cz/en/tickets/detail/id/1109` (ignoring the product description so `"it will be sold-out"` never causes false alerts).
-- Persists state between runs via `actions/cache` so you receive **one** immediate alert per restock (and automatically resets if the tickets sell out again and later come back in stock).
+- Automatically sends notifications via `RESEND_API_KEY` → `BREVO_API_KEY` → `SMTP_USER`+`SMTP_APP_PASSWORD` → **built-in GitHub Issue `@thomasst-creator` email alert** (works out of the box with zero external secrets).
 - Runs 100% in the cloud on GitHub Actions (`ubuntu-latest`) with zero external Python dependencies.
 
-## One-Time Setup: Add 1 Email Secret
+## Optional: Direct Email Provider Secrets
 
-Open **Settings → Secrets and variables → Actions → New repository secret** in this repository and configure **any one** of the following providers:
+GitHub's built-in `@mention` Issue notification works automatically without any secrets. If you also prefer direct emails from GitHub Actions, open **Settings → Secrets and variables → Actions → New repository secret** and add **any one** of the following:
 
 ### Option A — Resend (Recommended, 1 secret)
 - `RESEND_API_KEY`: Your Resend API key
