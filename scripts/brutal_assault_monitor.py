@@ -279,6 +279,42 @@ def send_via_smtp(
         server.send_message(msg)
 
 
+def send_via_github_issue(
+    token: str,
+    repo: str,
+    mention: str,
+    subject: str,
+    text_body: str,
+) -> str:
+    mention_handle = mention.lstrip("@").strip()
+    mention_line = f"@{mention_handle}\n\n" if mention_handle else ""
+    body: dict[str, Any] = {
+        "title": subject,
+        "body": f"{mention_line}{text_body}\n---\n*Sent automatically via GitHub Actions fallback alert.*",
+    }
+    if mention_handle:
+        body["assignees"] = [mention_handle]
+
+    payload = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/issues",
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "brutal-assault-monitor/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        if resp.status not in (200, 201):
+            raise RuntimeError(f"GitHub Issues API returned HTTP {resp.status}")
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return str(data.get("html_url", ""))
+
+
 def send_cloud_email(
     subject: str,
     html_body: str,
@@ -300,6 +336,9 @@ def send_cloud_email(
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_pass = os.getenv("SMTP_APP_PASSWORD", "").strip()
     sender_email = os.getenv("SENDER_EMAIL", "").strip()
+    github_token = os.getenv("GITHUB_TOKEN", "").strip()
+    github_repo = os.getenv("GITHUB_REPOSITORY", "").strip()
+    github_mention = os.getenv("GITHUB_MENTION", "thomasst-creator").strip()
 
     errors: list[str] = []
 
@@ -326,12 +365,20 @@ def send_cloud_email(
         except Exception as exc:
             errors.append(f"SMTP failed: {exc}")
 
+    if github_token and github_repo:
+        try:
+            issue_url = send_via_github_issue(github_token, github_repo, github_mention, subject, text_body)
+            print(f"[info] Created GitHub alert issue (triggers GitHub email notification): {issue_url}")
+            return "github_issue"
+        except Exception as exc:
+            errors.append(f"GitHub Issue fallback failed: {exc}")
+
     if not errors:
         raise RuntimeError(
-            "No email provider credentials configured. Add either RESEND_API_KEY, "
-            "BREVO_API_KEY, or SMTP_USER + SMTP_APP_PASSWORD in GitHub Actions Secrets."
+            "No notification provider configured. Add RESEND_API_KEY, BREVO_API_KEY, "
+            "SMTP_USER + SMTP_APP_PASSWORD, or run inside GitHub Actions with GITHUB_TOKEN."
         )
-    raise RuntimeError("All configured email providers failed: " + " | ".join(errors))
+    raise RuntimeError("All configured notification providers failed: " + " | ".join(errors))
 
 
 def build_email_content(
